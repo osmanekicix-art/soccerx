@@ -118,8 +118,9 @@ def test_fetch_keeps_an_old_copy_when_the_refresh_fails_and_stops_when_there_is_
     def broken(url, path):
         raise OSError("offline")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="by hand") as stopped:
         data.fetch(["T1"], [2023], tmp_path, date(2024, 1, 15), broken)
+    assert "https://football-data.co.uk/mmz4281/2324/T1.csv" in str(stopped.value)
     path = tmp_path / "2324" / "T1.csv"
     path.parent.mkdir(parents=True)
     path.write_text(SAMPLE, encoding="utf-8")

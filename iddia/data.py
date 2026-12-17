@@ -16,7 +16,7 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
-BASE = "https://www.football-data.co.uk"
+BASE = "https://football-data.co.uk"   # the www. address only redirects here
 LEAGUES = {"T1": "Süper Lig", "E0": "Premier League", "E1": "Championship", "SP1": "La Liga",
            "D1": "Bundesliga", "I1": "Serie A", "F1": "Ligue 1", "N1": "Eredivisie", "P1": "Primeira Liga"}
 ONE_X_TWO = {"open": [("PSH", "PSD", "PSA"), ("B365H", "B365D", "B365A"), ("AvgH", "AvgD", "AvgA")],
@@ -67,11 +67,15 @@ def fetch(leagues: list[str], seasons: list[int], cache: Path, today: date | Non
             path = cache / season_code(season) / f"{league}.csv"
             running = season >= current_season(today)
             if not path.exists() or (running and _stale(path, max_age_days * 86400)):
+                url = f"{BASE}/mmz4281/{season_code(season)}/{league}.csv"
                 try:
-                    fetcher(f"{BASE}/mmz4281/{season_code(season)}/{league}.csv", path)
+                    fetcher(url, path)
                 except Exception as error:
                     if not path.exists():
-                        raise RuntimeError(f"could not download {league} {season}: {error}") from error
+                        raise RuntimeError(
+                            f"could not download {league} {season}: {error}\n"
+                            f"If your network blocks the site, download it by hand (a browser or a VPN) from\n"
+                            f"  {url}\nand save it as\n  {path}\nThen run the command again: files already there are used.") from error
                     print(f"warning: {league} {season} not refreshed ({error}); using the saved copy")
             paths.append(path)
     return paths
