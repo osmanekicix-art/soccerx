@@ -39,7 +39,7 @@ def current_season(today: date) -> int:
 def download(url: str, path: Path) -> None:
     """Fetch one CSV into path. Refuses anything that is not a football-data CSV (an error page, say)."""
     request = urllib.request.Request(url, headers={"User-Agent": "iddia-lab/0.1"})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with urllib.request.urlopen(request, timeout=20) as response:
         body = response.read()
     if b"HomeTeam" not in body[:2000]:
         raise ValueError(f"{url} did not return a football-data CSV")

@@ -6,6 +6,13 @@ Maç sonucu tahmin modeli. Kendi olasılıklarını bahis oranlarından çıkard
 Veri: [football-data.co.uk](https://www.football-data.co.uk) (sonuçlar ve oranlar, Süper Lig `T1` dahil).
 Model: Dixon-Coles (takım başına atak/savunma gücü, ev sahibi avantajı, eski maçlar daha az ağırlıklı).
 
+## Veri
+
+`data/` altında Süper Lig'in 2022/23 - 2026/27 sezonları hazır gelir (13 Aralık 2026 itibarıyla; son sezon devam ediyor).
+Kaynak: [football-data.co.uk](https://www.football-data.co.uk), kişisel/ticari olmayan kullanım içindir, sitenin koşullarına bak.
+Site ağında açılıyorsa `python -m iddia fetch` günceller; açılmıyorsa dosyalar olduğu gibi kullanılır
+(devam eden sezonu yenileyemezse uyarı verip eldekini kullanır). `predict` güncel oranlar için siteye bağlanmak zorundadır.
+
 ## Kurulum
 
 ```
