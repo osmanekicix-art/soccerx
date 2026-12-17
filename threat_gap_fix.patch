@@ -1,0 +1,40 @@
+diff --git a/src/threat.py b/src/threat.py
+index 31d454c..3b3ee5b 100644
+--- a/src/threat.py
++++ b/src/threat.py
+@@ -39,9 +39,10 @@ def add_threat(events: pd.DataFrame, before: pd.Series, half_end: pd.Series, sho
+     ev["before"] = ev["event"].map(before)
+     following = ev.groupby("half")[["team", "label", "frame", "before"]].shift(-1)
+     same = following["team"] == ev["team"]
+-    plays_on = (same & following["before"].notna() & (following["frame"] - ev["frame"] < gap_frames))
++    soon = following["frame"] - ev["frame"] < gap_frames   # a longer silence ends the attack
++    plays_on = same & soon & following["before"].notna()
+     ev["after"] = following["before"].where(plays_on, 0.0)
+-    ev.loc[same & following["label"].isin(shot_labels), "after"] = 1.0
++    ev.loc[same & soon & following["label"].isin(shot_labels), "after"] = 1.0
+     ev["xt"] = ev["after"] - ev["before"]
+     ev["counted_frame"] = following["frame"].fillna(ev["half"].map(half_end)).astype(int)
+     return ev.loc[ev["before"].notna(), ["match_id", "event", "half", "frame", "label", "team",
+diff --git a/tests/test_analytics.py b/tests/test_analytics.py
+index 5eb18df..063b4da 100644
+--- a/tests/test_analytics.py
++++ b/tests/test_analytics.py
+@@ -78,6 +78,18 @@ def test_expected_threat_of_each_outcome():
+     assert out["counted_frame"].tolist() == [20, 30, 50, 500, 600, 700]
+ 
+ 
++def test_a_shot_after_a_long_silence_is_not_credited_to_the_action_before_it():
++    events = make_events(
++        (1, 10, "PASS", "A"),     # next event is team A's shot 374 frames later: 1 - 0.1
++        (1, 384, "SHOT", "A"),
++        (1, 500, "PASS", "A"),    # next event is team A's shot exactly 15 s later: too long, 0 - 0.2
++        (1, 875, "SHOT", "A"))
++    before = pd.Series({0: .1, 2: .2})
++    out = add_threat(events, before, pd.Series({1: 1000}), ["SHOT", "GOAL"], 15 * FPS)
++    assert out["xt"].tolist() == pytest.approx([.9, -.2])
++    assert out["counted_frame"].tolist() == [384, 875]
++
++
+ def test_momentum_counts_gains_only_and_only_inside_the_window():
+     threat = pd.DataFrame({"team": ["A", "A", "B"], "half": 1, "counted_frame": [3, 4, 3], "xt": [.5, -.2, .9]})
+     assert momentum(threat, "A", 1, 8, 3).tolist() == pytest.approx([0, 0, .5, .5, .5, 0, 0, 0])
