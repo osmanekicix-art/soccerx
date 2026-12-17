@@ -60,6 +60,120 @@ index bbb9fdb..ba76cb6 100644
          if i < 15:   # rebuild with everything after this event deleted: the features must not move
              past = [t[(t["half"] < r.half) | ((t["half"] == r.half) & (t["frame"] <= r.frame))]
                      for t in (ball, pos)]
+diff --git a/scripts/run_local.py b/scripts/run_local.py
+new file mode 100644
+index 0000000..d0f4bb4
+--- /dev/null
++++ b/scripts/run_local.py
+@@ -0,0 +1,108 @@
++"""Build SoccerMap on this computer and open it, so it can be used whenever you like.
++
++Runs the README's stages in order. A stage whose output already exists is skipped, unless an
++earlier stage had to run: its output would then be out of date. Needs the setup from the
++README (Python 3.14 environment, ffmpeg, about 65 GB of disk, `hf auth login` once).
++
++    python -m scripts.run_local build --dry-run   # print the plan, run nothing
++    python -m scripts.run_local build             # download, process, train, export (hours)
++    python -m scripts.run_local open              # open web/index.html in the browser
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import subprocess
++import sys
++import webbrowser
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Callable
++
++from src.config import ROOT, load_config, raw_path
++
++
++@dataclass(frozen=True)
++class Step:
++    """One stage: its `python -m` arguments and whether its output is already there."""
++
++    name: str
++    args: tuple[str, ...]
++    done: Callable[[], bool]
++
++
++def exists(*paths: Path) -> Callable[[], bool]:
++    """A done-check: true when every path exists."""
++    return lambda: all(p.exists() for p in paths)
++
++
++def plan(cfg: dict) -> list[Step]:
++    """Every stage of the README in order: all ten matches downloaded and ingested, the demo match processed."""
++    out = ROOT / cfg["paths"]["outputs"]
++    matches = [m for split in ("train", "validation", "test") for m in cfg["matches"][split]]
++    demo = cfg["matches"]["demo"]
++    d, model = out / str(demo), out / "model"
++
++    def tested() -> bool:
++        metrics = model / "metrics.json"
++        return metrics.exists() and "test" in json.loads(metrics.read_text(encoding="utf-8"))
++
++    raw = [raw_path(kind, m, h) for m in matches for kind in ("gsr", "ball") for h in (1, 2)]
++    raw += [raw_path("bas", m) for m in matches] + [raw_path("videos", demo, h) for h in (1, 2)]
++    steps = [Step("download", ("src.download", "--split", "all"), exists(*raw))]
++    steps += [Step(f"ingest {m}", ("src.ingest", "--match", str(m)),
++                   exists(*(out / str(m) / f"{t}.parquet" for t in ("events", "ball", "positions_raw"))))
++              for m in matches]
++    match = ("--match", str(demo))
++    return steps + [
++        Step("smooth", ("src.smooth", *match), exists(d / "positions.parquet")),
++        Step("frame stats", ("src.frame_stats", *match), exists(d / "frame_stats.parquet")),
++        Step("features", ("src.features",), exists(out / "features.parquet")),
++        Step("shot model", ("src.train_shot_model",), exists(model / "shot_full.txt", model / "shot_ball.txt")),
++        Step("score the test matches", ("src.train_shot_model", "--test"), tested),
++        Step("threat", ("src.threat", *match), exists(d / "threat.parquet")),
++        Step("player stats", ("src.player_stats", *match), exists(d / "player_stats.parquet")),
++        Step("charts", ("src.charts", *match), exists(d / "pass_network.png")),
++        Step("web export", ("src.export_web", *match), exists(ROOT / cfg["web"]["out"] / "goals.js")),
++    ]
++
++
++def build(steps: list[Step], dry_run: bool = False, run: Callable = subprocess.run) -> list[tuple[str, ...]]:
++    """Run the stages that are missing or follow one that ran. Returns the arguments of those stages."""
++    ran, stale = [], False
++    for i, step in enumerate(steps, 1):
++        skip = step.done() and not stale
++        print(f"[{i}/{len(steps)}] {'skip' if skip else 'run '} {step.name}: python -m {' '.join(step.args)}")
++        if skip:
++            continue
++        stale = True
++        ran.append(step.args)
++        if not dry_run:
++            run([sys.executable, "-m", *step.args], cwd=ROOT, check=True)
++    return ran
++
++
++def open_player(cfg: dict) -> None:
++    """Open web/index.html in the default browser. The page plays from disk; the author tested only Chrome."""
++    if not (ROOT / cfg["web"]["out"] / "goals.js").exists():
++        sys.exit("no match data yet: run `python -m scripts.run_local build` first")
++    index = ROOT / "web" / "index.html"
++    webbrowser.open(index.as_uri())
++    print(f"opened {index}")
++
++
++def main() -> None:
++    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
++    sub = ap.add_subparsers(dest="command", required=True)
++    sub.add_parser("build", help="run the missing stages").add_argument("--dry-run", action="store_true")
++    sub.add_parser("open", help="open the player")
++    args = ap.parse_args()
++    cfg = load_config()
++    if args.command == "build":
++        build(plan(cfg), args.dry_run)
++    else:
++        open_player(cfg)
++
++
++if __name__ == "__main__":
++    main()
 diff --git a/src/features.py b/src/features.py
 index 3de0751..1595e62 100644
 --- a/src/features.py
@@ -221,3 +335,36 @@ index 5eb18df..846639c 100644
  def test_momentum_counts_gains_only_and_only_inside_the_window():
      threat = pd.DataFrame({"team": ["A", "A", "B"], "half": 1, "counted_frame": [3, 4, 3], "xt": [.5, -.2, .9]})
      assert momentum(threat, "A", 1, 8, 3).tolist() == pytest.approx([0, 0, .5, .5, .5, 0, 0, 0])
+diff --git a/tests/test_run_local.py b/tests/test_run_local.py
+new file mode 100644
+index 0000000..70c01b4
+--- /dev/null
++++ b/tests/test_run_local.py
+@@ -0,0 +1,27 @@
++"""The local build plan and its skipping rule, with fake stages: no dataset, nothing is run.
++
++    python -m pytest
++"""
++from scripts.run_local import Step, build, plan
++from src.config import load_config
++
++
++def test_the_plan_follows_the_readme_order():
++    cfg = load_config()
++    names = [s.args[0] + (" " + s.args[-1] if s.args[0] == "src.train_shot_model" else "") for s in plan(cfg)]
++    assert names[0] == "src.download" and names.count("src.ingest") == 10
++    assert names[11:] == ["src.smooth", "src.frame_stats", "src.features", "src.train_shot_model src.train_shot_model",
++                          "src.train_shot_model --test", "src.threat", "src.player_stats", "src.charts",
++                          "src.export_web"]
++
++
++def test_a_stage_that_runs_makes_every_later_stage_run_again():
++    def stage(name: str, done: bool) -> Step:
++        return Step(name, (name,), lambda: done)
++
++    calls = []
++    fake = lambda cmd, **kw: calls.append(cmd[-1])
++    assert build([stage("a", True), stage("b", True)], run=fake) == [] and calls == []
++    ran = build([stage("a", True), stage("b", False), stage("c", True)], run=fake)
++    assert ran == [("b",), ("c",)] and calls == ["b", "c"]
++    assert build([stage("a", False)], dry_run=True, run=fake) == [("a",)] and calls == ["b", "c"]
